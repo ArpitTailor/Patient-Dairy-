@@ -1,13 +1,17 @@
+import logging
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from pymongo.errors import PyMongoError
 
+logger = logging.getLogger(__name__)
+
 _client = None
 _db = None
+_indexes_ensured = False
 
 
 def init_db(mongo_uri: str, db_name: str):
     """Initialize MongoDB client, database reference, and required indexes."""
-    global _client, _db
+    global _client, _db, _indexes_ensured
 
     kwargs = {
         "serverSelectionTimeoutMS": 5000,
@@ -17,17 +21,27 @@ def init_db(mongo_uri: str, db_name: str):
 
     _client = MongoClient(mongo_uri, **kwargs)
     _db = _client[db_name]
+    _indexes_ensured = False
 
-    # Verify connection
-    _client.admin.command("ping")
-    ensure_indexes(_db)
+    # Verify connection & create indexes; defer gracefully if DB is unreachable at build time
+    try:
+        _client.admin.command("ping")
+        ensure_indexes(_db)
+        _indexes_ensured = True
+    except PyMongoError as exc:
+        logger.warning("Deferred MongoDB index initialization: %s", exc)
+
     return _db
 
 
 def get_db():
-    """Return active PyMongo database instance."""
+    """Return active PyMongo database instance, ensuring indexes on first connection."""
+    global _indexes_ensured
     if _db is None:
         raise RuntimeError("Database has not been initialized. Call init_db first.")
+    if not _indexes_ensured:
+        ensure_indexes(_db)
+        _indexes_ensured = True
     return _db
 
 
