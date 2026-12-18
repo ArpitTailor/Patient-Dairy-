@@ -55,6 +55,17 @@ def create_app(config_object=Config):
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.get("/")
+    def index():
+        return jsonify(
+            {
+                "service": "HomeoCare API",
+                "status": "running",
+                "health": "/api/health",
+                "message": "Backend API is live. Deploy homeocare/frontend on Vercel with VITE_API_BASE_URL pointing to /api on this domain.",
+            }
+        ), 200
+
     @app.get("/api/health")
     def health_check():
         db = get_db()
