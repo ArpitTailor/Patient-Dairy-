@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import AnimatedModal from "./AnimatedModal";
-import { patientAPI, extractErrorMessage } from "../services/api";
-import { computeAgeFromDob, INPUT_CLS, LABEL_CLS } from "../utils/formatters";
+import AnimatedModal from "@/components/ui/AnimatedModal";
+import { patientAPI, extractErrorMessage } from "@/services";
+import { computeAgeFromDob, INPUT_CLS, LABEL_CLS } from "@/utils/formatters";
 
 const EMPTY_FORM = {
   patient_id: "",

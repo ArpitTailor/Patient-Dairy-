@@ -2,10 +2,10 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Eye, EyeOff, HeartPulse, Lock, Mail, Sun, Moon } from "lucide-react";
-import { authAPI, extractErrorMessage } from "../services/api";
-import { useAuth } from "../context/AuthContext";
-import { useTheme } from "../context/ThemeContext";
-import { INPUT_CLS, LABEL_CLS } from "../utils/formatters";
+import { authAPI, extractErrorMessage } from "@/services";
+import { useAuth } from "@/context/AuthContext";
+import { useTheme } from "@/context/ThemeContext";
+import { INPUT_CLS, LABEL_CLS } from "@/utils/formatters";
 
 export default function LoginPage() {
   const { setSession } = useAuth();
@@ -95,6 +95,7 @@ export default function LoginPage() {
               <input
                 type={showPass ? "text" : "password"}
                 required
+                maxLength={128}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter your password"

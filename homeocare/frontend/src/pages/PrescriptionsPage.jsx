@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Plus, Eye, Download, Edit3, Trash2, FileText } from "lucide-react";
-import AnimatedPage from "../components/AnimatedPage";
-import LoadingSpinner from "../components/LoadingSpinner";
-import PrescriptionModal from "../components/PrescriptionModal";
-import PrescriptionPreviewModal from "../components/PrescriptionPreviewModal";
-import ConfirmDialog from "../components/ConfirmDialog";
-import { prescriptionAPI } from "../services/api";
-import { formatDisplayDate } from "../utils/formatters";
+import AnimatedPage from "@/components/ui/AnimatedPage";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import PrescriptionModal from "@/components/modals/PrescriptionModal";
+import PrescriptionPreviewModal from "@/components/modals/PrescriptionPreviewModal";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import { prescriptionAPI, extractErrorMessage } from "@/services";
+import { useToast } from "@/context/ToastContext";
+import { formatDisplayDate } from "@/utils/formatters";
 
 export default function PrescriptionsPage() {
+  const toast = useToast();
   const [prescriptions, setPrescriptions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
@@ -22,7 +24,7 @@ export default function PrescriptionsPage() {
     prescriptionAPI
       .list()
       .then((res) => setPrescriptions(res.data.prescriptions || []))
-      .catch(() => {})
+      .catch((err) => toast.error(extractErrorMessage(err, "Unable to load prescriptions.")))
       .finally(() => setLoading(false));
   };
 
@@ -31,16 +33,20 @@ export default function PrescriptionsPage() {
   }, []);
 
   const handleDownloadPdf = async (rx) => {
-    const res = await prescriptionAPI.downloadPdf(rx.id);
-    const blob = new Blob([res.data], { type: "application/pdf" });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `HomeoCare_Rx_${rx.patient_code || "patient"}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    try {
+      const res = await prescriptionAPI.downloadPdf(rx.id);
+      const blob = new Blob([res.data], { type: "application/pdf" });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `HomeoCare_Rx_${rx.patient_code || "patient"}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(extractErrorMessage(err, "Failed to download prescription PDF."));
+    }
   };
 
   const handleDelete = async () => {

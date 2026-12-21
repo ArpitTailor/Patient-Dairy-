@@ -19,22 +19,24 @@ import {
   Eye,
   Trash2,
 } from "lucide-react";
-import AnimatedPage from "../components/AnimatedPage";
-import LoadingSpinner from "../components/LoadingSpinner";
-import PatientFormModal from "../components/PatientFormModal";
-import CaseTakingFormModal from "../components/CaseTakingFormModal";
-import VisitFormModal from "../components/VisitFormModal";
-import PrescriptionModal from "../components/PrescriptionModal";
-import PrescriptionPreviewModal from "../components/PrescriptionPreviewModal";
-import AppointmentModal from "../components/AppointmentModal";
-import ConfirmDialog from "../components/ConfirmDialog";
+import AnimatedPage from "@/components/ui/AnimatedPage";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import PatientFormModal from "@/components/modals/PatientFormModal";
+import CaseTakingFormModal from "@/components/modals/CaseTakingFormModal";
+import VisitFormModal from "@/components/modals/VisitFormModal";
+import PrescriptionModal from "@/components/modals/PrescriptionModal";
+import PrescriptionPreviewModal from "@/components/modals/PrescriptionPreviewModal";
+import AppointmentModal from "@/components/modals/AppointmentModal";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import {
   patientAPI,
   prescriptionAPI,
   caseTakingAPI,
   appointmentAPI,
-} from "../services/api";
-import { formatDisplayDate } from "../utils/formatters";
+  extractErrorMessage,
+} from "@/services";
+import { useToast } from "@/context/ToastContext";
+import { formatDisplayDate } from "@/utils/formatters";
 
 const TABS = [
   { key: "timeline", label: "Consultation Timeline", icon: Stethoscope },
@@ -46,6 +48,7 @@ const TABS = [
 export default function PatientProfilePage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -73,16 +76,20 @@ export default function PatientProfilePage() {
   }, [id]);
 
   const handleDownloadPdf = async (rxId, patientCode) => {
-    const res = await prescriptionAPI.downloadPdf(rxId);
-    const blob = new Blob([res.data], { type: "application/pdf" });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `HomeoCare_Rx_${patientCode || "patient"}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    try {
+      const res = await prescriptionAPI.downloadPdf(rxId);
+      const blob = new Blob([res.data], { type: "application/pdf" });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `HomeoCare_Rx_${patientCode || "patient"}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(extractErrorMessage(err, "Failed to download prescription PDF."));
+    }
   };
 
   const executeDelete = async () => {

@@ -6,7 +6,15 @@ from pymongo import DESCENDING, ASCENDING
 from app.config import get_db
 from app.models import build_visit_doc
 from app.services import sync_patient_visit_dates
-from app.utils import clean_str, parse_object_id, parse_iso_date, serialize_doc, log_audit
+from app.utils import (
+    clean_str,
+    parse_object_id,
+    parse_iso_date,
+    serialize_doc,
+    log_audit,
+    parse_pagination,
+    build_pagination_meta,
+)
 
 visit_bp = Blueprint("visits", __name__, url_prefix="/api/visits")
 
@@ -16,7 +24,12 @@ visit_bp = Blueprint("visits", __name__, url_prefix="/api/visits")
 def list_visits():
     db = get_db()
     doctor_id = parse_object_id(get_jwt_identity(), "doctor_id")
-    query = {"doctor_id": doctor_id}
+    try:
+        page, limit, skip = parse_pagination(request.args, default_limit=100, max_limit=500)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    query = {"doctor_id": doctor_id, "is_deleted": {"$ne": True}}
 
     if request.args.get("patient_id"):
         try:
@@ -24,11 +37,17 @@ def list_visits():
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
+    total = db.visits.count_documents(query)
     visits = [
         serialize_doc(doc)
-        for doc in db.visits.find(query).sort("visit_date", DESCENDING).limit(200)
+        for doc in db.visits.find(query)
+        .sort("visit_date", DESCENDING)
+        .skip(skip)
+        .limit(limit)
     ]
-    return jsonify({"visits": visits}), 200
+    return jsonify(
+        {"visits": visits, "pagination": build_pagination_meta(total, page, limit)}
+    ), 200
 
 
 @visit_bp.get("/patient/<patient_ref>")
@@ -41,14 +60,16 @@ def list_patient_visits(patient_ref):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    patient = db.patients.find_one({"_id": patient_id, "doctor_id": doctor_id})
+    patient = db.patients.find_one(
+        {"_id": patient_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not patient:
         return jsonify({"error": "Patient not found or unauthorized."}), 404
 
     visits = [
         serialize_doc(doc)
         for doc in db.visits.find(
-            {"doctor_id": doctor_id, "patient_id": patient_id}
+            {"doctor_id": doctor_id, "patient_id": patient_id, "is_deleted": {"$ne": True}}
         ).sort("visit_date", ASCENDING)
     ]
     return jsonify(
@@ -68,7 +89,9 @@ def create_visit():
 
     try:
         patient_id = parse_object_id(data.get("patient_id"), "patient_id")
-        patient = db.patients.find_one({"_id": patient_id, "doctor_id": doctor_id})
+        patient = db.patients.find_one(
+            {"_id": patient_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+        )
         if not patient:
             return jsonify({"error": "Patient not found or unauthorized."}), 404
 
@@ -122,7 +145,9 @@ def update_visit(visit_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    existing = db.visits.find_one({"_id": visit_obj_id, "doctor_id": doctor_id})
+    existing = db.visits.find_one(
+        {"_id": visit_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not existing:
         return jsonify({"error": "Visit record not found or unauthorized."}), 404
 
@@ -136,7 +161,6 @@ def update_visit(visit_id):
             ("symptoms_update", 2000),
             ("observation_notes", 2000),
             ("follow_up_plan", 1000),
-            ("next_follow_up_date", 30),
             ("visit_type", 40),
         ]:
             if field in data:
@@ -144,6 +168,14 @@ def update_visit(visit_id):
                 if field == "chief_complaint" and not val:
                     raise ValueError("Chief complaint cannot be empty.")
                 updates[field] = val
+
+        if "next_follow_up_date" in data:
+            f_raw = clean_str(data.get("next_follow_up_date", ""), 30)
+            updates["next_follow_up_date"] = (
+                parse_iso_date(f_raw, "next_follow_up_date").date().isoformat()
+                if f_raw
+                else ""
+            )
 
         if isinstance(data.get("vital_signs"), dict):
             vitals = data["vital_signs"]

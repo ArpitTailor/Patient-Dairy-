@@ -11,7 +11,15 @@ from app.models import (
     seed_doctor_medicines,
 )
 from app.services import generate_prescription_pdf
-from app.utils import clean_str, parse_object_id, parse_iso_date, serialize_doc, log_audit
+from app.utils import (
+    clean_str,
+    parse_object_id,
+    parse_iso_date,
+    serialize_doc,
+    log_audit,
+    parse_pagination,
+    build_pagination_meta,
+)
 
 prescription_bp = Blueprint("prescriptions", __name__, url_prefix="/api/prescriptions")
 medicine_bp = Blueprint("medicines", __name__, url_prefix="/api/medicines")
@@ -22,7 +30,12 @@ medicine_bp = Blueprint("medicines", __name__, url_prefix="/api/medicines")
 def list_prescriptions():
     db = get_db()
     doctor_id = parse_object_id(get_jwt_identity(), "doctor_id")
-    query = {"doctor_id": doctor_id}
+    try:
+        page, limit, skip = parse_pagination(request.args, default_limit=100, max_limit=500)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    query = {"doctor_id": doctor_id, "is_deleted": {"$ne": True}}
 
     if request.args.get("patient_id"):
         try:
@@ -36,11 +49,19 @@ def list_prescriptions():
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
-    docs = list(db.prescriptions.find(query).sort("prescription_date", DESCENDING).limit(200))
+    total = db.prescriptions.count_documents(query)
+    docs = list(
+        db.prescriptions.find(query)
+        .sort("prescription_date", DESCENDING)
+        .skip(skip)
+        .limit(limit)
+    )
     patient_ids = list({d["patient_id"] for d in docs if d.get("patient_id")})
     patients_map = {
         p["_id"]: p
-        for p in db.patients.find({"_id": {"$in": patient_ids}, "doctor_id": doctor_id})
+        for p in db.patients.find(
+            {"_id": {"$in": patient_ids}, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+        )
     }
 
     enriched = []
@@ -52,7 +73,12 @@ def list_prescriptions():
             item["patient_phone"] = patient.get("mobile_number")
         enriched.append(item)
 
-    return jsonify({"prescriptions": enriched}), 200
+    return jsonify(
+        {
+            "prescriptions": enriched,
+            "pagination": build_pagination_meta(total, page, limit),
+        }
+    ), 200
 
 
 @prescription_bp.post("")
@@ -64,7 +90,9 @@ def create_prescription():
 
     try:
         patient_id = parse_object_id(data.get("patient_id"), "patient_id")
-        patient = db.patients.find_one({"_id": patient_id, "doctor_id": doctor_id})
+        patient = db.patients.find_one(
+            {"_id": patient_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+        )
         if not patient:
             return jsonify({"error": "Patient not found or unauthorized."}), 404
 
@@ -75,6 +103,7 @@ def create_prescription():
                     "_id": rx_doc["visit_id"],
                     "doctor_id": doctor_id,
                     "patient_id": patient_id,
+                    "is_deleted": {"$ne": True},
                 }
             )
             if not visit:
@@ -117,14 +146,20 @@ def get_prescription(rx_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    rx = db.prescriptions.find_one({"_id": rx_obj_id, "doctor_id": doctor_id})
+    rx = db.prescriptions.find_one(
+        {"_id": rx_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not rx:
         return jsonify({"error": "Prescription not found or unauthorized."}), 404
 
-    patient = db.patients.find_one({"_id": rx["patient_id"], "doctor_id": doctor_id})
+    patient = db.patients.find_one(
+        {"_id": rx["patient_id"], "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     doctor = db.doctors.find_one({"_id": doctor_id})
     visit = (
-        db.visits.find_one({"_id": rx["visit_id"], "doctor_id": doctor_id})
+        db.visits.find_one(
+            {"_id": rx["visit_id"], "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+        )
         if rx.get("visit_id")
         else None
     )
@@ -150,7 +185,9 @@ def update_prescription(rx_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    existing = db.prescriptions.find_one({"_id": rx_obj_id, "doctor_id": doctor_id})
+    existing = db.prescriptions.find_one(
+        {"_id": rx_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not existing:
         return jsonify({"error": "Prescription not found or unauthorized."}), 404
 
@@ -170,10 +207,12 @@ def update_prescription(rx_id):
             )
 
         db.prescriptions.update_one(
-            {"_id": rx_obj_id, "doctor_id": doctor_id},
+            {"_id": rx_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}},
             {"$set": updates},
         )
-        updated = db.prescriptions.find_one({"_id": rx_obj_id, "doctor_id": doctor_id})
+        updated = db.prescriptions.find_one(
+            {"_id": rx_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+        )
         log_audit(db, doctor_id, "PRESCRIPTION_UPDATED", "prescription", rx_obj_id)
         return jsonify(
             {
@@ -195,12 +234,18 @@ def delete_prescription(rx_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    existing = db.prescriptions.find_one({"_id": rx_obj_id, "doctor_id": doctor_id})
+    existing = db.prescriptions.find_one(
+        {"_id": rx_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not existing:
         return jsonify({"error": "Prescription not found or unauthorized."}), 404
 
-    db.prescriptions.delete_one({"_id": rx_obj_id, "doctor_id": doctor_id})
-    log_audit(db, doctor_id, "PRESCRIPTION_DELETED", "prescription", rx_obj_id, severity="warning")
+    now = datetime.now(timezone.utc)
+    db.prescriptions.update_one(
+        {"_id": rx_obj_id, "doctor_id": doctor_id},
+        {"$set": {"is_deleted": True, "deleted_at": now, "updated_at": now}},
+    )
+    log_audit(db, doctor_id, "PRESCRIPTION_ARCHIVED", "prescription", rx_obj_id, severity="warning")
     return jsonify({"message": "Prescription deleted."}), 200
 
 
@@ -214,17 +259,23 @@ def download_prescription_pdf(rx_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    rx = db.prescriptions.find_one({"_id": rx_obj_id, "doctor_id": doctor_id})
+    rx = db.prescriptions.find_one(
+        {"_id": rx_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not rx:
         return jsonify({"error": "Prescription not found or unauthorized."}), 404
 
     doctor = db.doctors.find_one({"_id": doctor_id})
-    patient = db.patients.find_one({"_id": rx["patient_id"], "doctor_id": doctor_id})
+    patient = db.patients.find_one(
+        {"_id": rx["patient_id"], "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not doctor or not patient:
         return jsonify({"error": "Associated doctor or patient record not found."}), 404
 
     visit = (
-        db.visits.find_one({"_id": rx["visit_id"], "doctor_id": doctor_id})
+        db.visits.find_one(
+            {"_id": rx["visit_id"], "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+        )
         if rx.get("visit_id")
         else None
     )
@@ -255,7 +306,12 @@ def list_medicines():
     db = get_db()
     doctor_id = parse_object_id(get_jwt_identity(), "doctor_id")
 
-    # Ensure starter catalogue exists if doctor had none
+    try:
+        page, limit, skip = parse_pagination(request.args, default_limit=200, max_limit=500)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    # Seeds starter catalogue once per doctor (won't resurrect if doctor deletes all)
     seed_doctor_medicines(db, doctor_id)
 
     q = clean_str(request.args.get("q", ""), 120)
@@ -268,11 +324,20 @@ def list_medicines():
     if med_type:
         query["medicine_type"] = med_type
 
+    total = db.medicines.count_documents(query)
     medicines = [
         serialize_doc(doc)
-        for doc in db.medicines.find(query).sort("name", ASCENDING)
+        for doc in db.medicines.find(query)
+        .sort("name", ASCENDING)
+        .skip(skip)
+        .limit(limit)
     ]
-    return jsonify({"medicines": medicines}), 200
+    return jsonify(
+        {
+            "medicines": medicines,
+            "pagination": build_pagination_meta(total, page, limit),
+        }
+    ), 200
 
 
 @medicine_bp.post("")

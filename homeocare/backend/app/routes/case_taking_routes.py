@@ -20,14 +20,16 @@ def list_patient_cases(patient_ref):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    patient = db.patients.find_one({"_id": patient_id, "doctor_id": doctor_id})
+    patient = db.patients.find_one(
+        {"_id": patient_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not patient:
         return jsonify({"error": "Patient not found or unauthorized."}), 404
 
     records = [
         serialize_doc(doc)
         for doc in db.case_takings.find(
-            {"doctor_id": doctor_id, "patient_id": patient_id}
+            {"doctor_id": doctor_id, "patient_id": patient_id, "is_deleted": {"$ne": True}}
         ).sort("created_at", DESCENDING)
     ]
     return jsonify({"case_takings": records}), 200
@@ -42,7 +44,9 @@ def create_case_taking():
 
     try:
         patient_id = parse_object_id(data.get("patient_id"), "patient_id")
-        patient = db.patients.find_one({"_id": patient_id, "doctor_id": doctor_id})
+        patient = db.patients.find_one(
+            {"_id": patient_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+        )
         if not patient:
             return jsonify({"error": "Patient not found or unauthorized."}), 404
 
@@ -81,7 +85,9 @@ def update_case_taking(case_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    existing = db.case_takings.find_one({"_id": case_obj_id, "doctor_id": doctor_id})
+    existing = db.case_takings.find_one(
+        {"_id": case_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not existing:
         return jsonify({"error": "Case-taking record not found or unauthorized."}), 404
 
@@ -125,11 +131,17 @@ def delete_case_taking(case_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    existing = db.case_takings.find_one({"_id": case_obj_id, "doctor_id": doctor_id})
+    existing = db.case_takings.find_one(
+        {"_id": case_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not existing:
         return jsonify({"error": "Case-taking record not found or unauthorized."}), 404
 
-    db.case_takings.delete_one({"_id": case_obj_id, "doctor_id": doctor_id})
-    log_audit(db, doctor_id, "CASE_TAKING_DELETED", "case_taking", case_obj_id, severity="warning")
+    now = datetime.now(timezone.utc)
+    db.case_takings.update_one(
+        {"_id": case_obj_id, "doctor_id": doctor_id},
+        {"$set": {"is_deleted": True, "deleted_at": now, "updated_at": now}},
+    )
+    log_audit(db, doctor_id, "CASE_TAKING_ARCHIVED", "case_taking", case_obj_id, severity="warning")
     return jsonify({"message": "Case-taking record deleted."}), 200
 

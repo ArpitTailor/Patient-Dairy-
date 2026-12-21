@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import AnimatedModal from "./AnimatedModal";
-import { visitAPI, extractErrorMessage } from "../services/api";
-import { formatDisplayDate, INPUT_CLS, LABEL_CLS } from "../utils/formatters";
+import AnimatedModal from "@/components/ui/AnimatedModal";
+import { visitAPI, extractErrorMessage } from "@/services";
+import { formatDisplayDate, INPUT_CLS, LABEL_CLS } from "@/utils/formatters";
 import { Calendar, Clock, ShieldAlert } from "lucide-react";
 
 export default function VisitFormModal({

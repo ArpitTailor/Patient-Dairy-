@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Search, Stethoscope, Plus, Calendar, Clock, ArrowRight } from "lucide-react";
-import AnimatedPage from "../components/AnimatedPage";
-import LoadingSpinner from "../components/LoadingSpinner";
-import VisitFormModal from "../components/VisitFormModal";
-import { patientAPI, visitAPI } from "../services/api";
-import { useDebounce } from "../hooks/useDebounce";
-import { formatDisplayDate } from "../utils/formatters";
+import AnimatedPage from "@/components/ui/AnimatedPage";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import VisitFormModal from "@/components/modals/VisitFormModal";
+import { patientAPI, visitAPI, extractErrorMessage } from "@/services";
+import { useToast } from "@/context/ToastContext";
+import { useDebounce } from "@/hooks/useDebounce";
+import { formatDisplayDate } from "@/utils/formatters";
 
 export default function VisitsPage() {
+  const toast = useToast();
   const [search, setSearch] = useState("");
   const debounced = useDebounce(search, 250);
   const [matchedPatients, setMatchedPatients] = useState([]);
@@ -21,7 +23,7 @@ export default function VisitsPage() {
     visitAPI
       .list()
       .then((res) => setRecentVisits(res.data.visits || []))
-      .catch(() => {})
+      .catch((err) => toast.error(extractErrorMessage(err, "Unable to load consultations.")))
       .finally(() => setLoading(false));
   };
 

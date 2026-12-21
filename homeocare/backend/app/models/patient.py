@@ -1,5 +1,6 @@
 import re
 from datetime import datetime, timezone
+from app.utils.counters import next_sequence
 from app.utils.validators import (
     clean_str,
     validate_email,
@@ -13,19 +14,23 @@ ALLOWED_GENDERS = {"Male", "Female", "Other", "Prefer not to say"}
 
 
 def generate_patient_code(db, doctor_id) -> str:
-    """Generate sequential unique Patient ID such as PT-1001 for the doctor."""
-    cursor = db.patients.find(
-        {"doctor_id": doctor_id, "patient_id": {"$regex": r"^PT-\d+$"}},
-        {"patient_id": 1},
-    )
-    max_num = 1000
-    for doc in cursor:
-        match = re.match(r"^PT-(\d+)$", doc.get("patient_id", ""))
-        if match:
-            num = int(match.group(1))
-            if num > max_num:
-                max_num = num
-    return f"PT-{max_num + 1}"
+    """Generate sequential unique Patient ID (e.g. PT-1001) using an atomic counter."""
+    def _seed_max():
+        cursor = db.patients.find(
+            {"doctor_id": doctor_id, "patient_id": {"$regex": r"^PT-\d+$"}},
+            {"patient_id": 1},
+        )
+        max_num = 1000
+        for doc in cursor:
+            match = re.match(r"^PT-(\d+)$", doc.get("patient_id", ""))
+            if match:
+                num = int(match.group(1))
+                if num > max_num:
+                    max_num = num
+        return max_num
+
+    seq = next_sequence(db, doctor_id, "patient_code", initial_value=1000, seed_fn=_seed_max)
+    return f"PT-{seq}"
 
 
 def build_patient_doc(db, doctor_id, data: dict) -> dict:
@@ -85,6 +90,7 @@ def build_patient_doc(db, doctor_id, data: dict) -> dict:
         "latest_visit_date": None,
         "previous_visit_date": None,
         "visit_count": 0,
+        "is_deleted": False,
         "created_at": now,
         "updated_at": now,
     }

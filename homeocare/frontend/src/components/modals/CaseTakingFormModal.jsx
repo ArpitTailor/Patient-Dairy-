@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import AnimatedModal from "./AnimatedModal";
-import { caseTakingAPI, extractErrorMessage } from "../services/api";
-import { INPUT_CLS, LABEL_CLS } from "../utils/formatters";
+import AnimatedModal from "@/components/ui/AnimatedModal";
+import { caseTakingAPI, extractErrorMessage } from "@/services";
+import { INPUT_CLS, LABEL_CLS } from "@/utils/formatters";
 import { ShieldCheck } from "lucide-react";
 
 const EMPTY_CASE = {

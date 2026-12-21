@@ -22,16 +22,18 @@ import {
   Tooltip,
   Legend,
 } from "recharts";
-import AnimatedPage from "../components/AnimatedPage";
-import StatCard from "../components/StatCard";
-import LoadingSpinner from "../components/LoadingSpinner";
-import PatientFormModal from "../components/PatientFormModal";
-import { dashboardAPI } from "../services/api";
-import { formatDateTime } from "../utils/formatters";
-import { useAuth } from "../context/AuthContext";
+import AnimatedPage from "@/components/ui/AnimatedPage";
+import StatCard from "@/components/ui/StatCard";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import PatientFormModal from "@/components/modals/PatientFormModal";
+import { dashboardAPI, extractErrorMessage } from "@/services";
+import { useToast } from "@/context/ToastContext";
+import { formatDateTime } from "@/utils/formatters";
+import { useAuth } from "@/context/AuthContext";
 
 export default function DashboardPage() {
   const { doctor } = useAuth();
+  const toast = useToast();
   const [metrics, setMetrics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showAddPatient, setShowAddPatient] = useState(false);
@@ -41,7 +43,7 @@ export default function DashboardPage() {
     dashboardAPI
       .getMetrics()
       .then((res) => setMetrics(res.data))
-      .catch(() => {})
+      .catch((err) => toast.error(extractErrorMessage(err, "Unable to load dashboard metrics.")))
       .finally(() => setLoading(false));
   };
 

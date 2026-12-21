@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { ShieldCheck, Lock, Save, FileCheck2 } from "lucide-react";
-import AnimatedPage from "../components/AnimatedPage";
-import { authAPI, dashboardAPI, extractErrorMessage } from "../services/api";
-import { useAuth } from "../context/AuthContext";
-import { formatDateTime, INPUT_CLS, LABEL_CLS } from "../utils/formatters";
+import AnimatedPage from "@/components/ui/AnimatedPage";
+import { authAPI, dashboardAPI, extractErrorMessage } from "@/services";
+import { useAuth } from "@/context/AuthContext";
+import { useToast } from "@/context/ToastContext";
+import { formatDateTime, INPUT_CLS, LABEL_CLS } from "@/utils/formatters";
 
 export default function SettingsPage() {
-  const { doctor, updateDoctorState } = useAuth();
+  const { doctor, updateDoctorState, setSession } = useAuth();
+  const toast = useToast();
 
   const [profileForm, setProfileForm] = useState({
     full_name: "",
@@ -53,7 +55,7 @@ export default function SettingsPage() {
     dashboardAPI
       .getAuditLogs(40)
       .then((res) => setAuditLogs(res.data.audit_logs || []))
-      .catch(() => {});
+      .catch((err) => toast.error(extractErrorMessage(err, "Unable to load audit logs.")));
   }, []);
 
   const saveProfile = async (e) => {
@@ -79,9 +81,15 @@ export default function SettingsPage() {
     setSavingPass(true);
     setPassMsg({ type: "", text: "" });
     try {
-      await authAPI.changePassword(passForm);
+      const res = await authAPI.changePassword(passForm);
+      if (res.data?.access_token && doctor) {
+        setSession(res.data.access_token, doctor);
+      }
       setPassForm({ current_password: "", new_password: "" });
-      setPassMsg({ type: "success", text: "Password changed securely." });
+      setPassMsg({
+        type: "success",
+        text: "Password changed securely. Other active sessions have been revoked.",
+      });
     } catch (err) {
       setPassMsg({
         type: "error",
@@ -293,6 +301,8 @@ export default function SettingsPage() {
               <input
                 type="password"
                 required
+                minLength={8}
+                maxLength={128}
                 value={passForm.new_password}
                 onChange={(e) =>
                   setPassForm({ ...passForm, new_password: e.target.value })

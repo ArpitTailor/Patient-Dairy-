@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Plus, Search, Edit3, Trash2, Pill } from "lucide-react";
-import AnimatedPage from "../components/AnimatedPage";
-import AnimatedModal from "../components/AnimatedModal";
-import LoadingSpinner from "../components/LoadingSpinner";
-import ConfirmDialog from "../components/ConfirmDialog";
-import { medicineAPI, extractErrorMessage } from "../services/api";
-import { useDebounce } from "../hooks/useDebounce";
-import { INPUT_CLS, LABEL_CLS } from "../utils/formatters";
+import AnimatedPage from "@/components/ui/AnimatedPage";
+import AnimatedModal from "@/components/ui/AnimatedModal";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import { medicineAPI, extractErrorMessage } from "@/services";
+import { useToast } from "@/context/ToastContext";
+import { useDebounce } from "@/hooks/useDebounce";
+import { INPUT_CLS, LABEL_CLS } from "@/utils/formatters";
 
 const EMPTY_MED = {
   name: "",
@@ -17,6 +18,7 @@ const EMPTY_MED = {
 };
 
 export default function MedicinesPage() {
+  const toast = useToast();
   const [medicines, setMedicines] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -34,7 +36,7 @@ export default function MedicinesPage() {
     medicineAPI
       .list(debounced.trim() ? { q: debounced.trim() } : {})
       .then((res) => setMedicines(res.data.medicines || []))
-      .catch(() => {})
+      .catch((err) => toast.error(extractErrorMessage(err, "Unable to load medicine catalogue.")))
       .finally(() => setLoading(false));
   };
 

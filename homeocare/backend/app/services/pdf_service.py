@@ -1,5 +1,6 @@
 from io import BytesIO
 from datetime import datetime
+from xml.sax.saxutils import escape as xml_escape
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -12,6 +13,13 @@ from reportlab.platypus import (
     TableStyle,
     HRFlowable,
 )
+
+
+def _esc(val, fallback: str = "") -> str:
+    """Escape text for safe rendering inside ReportLab XML Paragraph markup."""
+    if val is None or val == "":
+        return fallback
+    return xml_escape(str(val))
 
 
 def _fmt_date(val) -> str:
@@ -91,26 +99,27 @@ def generate_prescription_pdf(doctor: dict, patient: dict, prescription: dict, v
     story = []
 
     # Header: Clinic & Doctor Details
-    clinic_name = doctor.get("clinic_name") or "HomeoCare Clinic"
-    doctor_name = doctor.get("full_name") or "Doctor"
-    qual = doctor.get("qualification") or "BHMS"
-    reg_no = doctor.get("registration_number") or "N/A"
-    spec = doctor.get("specialization") or "Classical Homeopathy"
-    clinic_addr = doctor.get("clinic_address") or ""
-    clinic_phone = doctor.get("clinic_phone") or doctor.get("phone") or ""
-    timings = doctor.get("clinic_timings") or ""
+    clinic_name = _esc(doctor.get("clinic_name"), "HomeoCare Clinic")
+    doctor_name = _esc(doctor.get("full_name"), "Doctor")
+    qual = _esc(doctor.get("qualification"), "BHMS")
+    reg_no = _esc(doctor.get("registration_number"), "N/A")
+    spec = _esc(doctor.get("specialization"), "Classical Homeopathy")
+    clinic_addr = _esc(doctor.get("clinic_address"))
+    clinic_phone = _esc(doctor.get("clinic_phone") or doctor.get("phone"), "—")
+    timings = _esc(doctor.get("clinic_timings"))
+    doctor_email = _esc(doctor.get("email"))
 
     left_header = [
         Paragraph(clinic_name, title_style),
         Paragraph(
-            f"{clinic_addr}<br/>Phone: {clinic_phone or '—'} | {timings}".strip(" |"),
+            f"{clinic_addr}<br/>Phone: {clinic_phone} | {timings}".strip(" |"),
             sub_style,
         ),
     ]
     right_header = [
         Paragraph(f"<b>Dr. {doctor_name}</b>", ParagraphStyle("DocName", parent=body_style, fontSize=11, alignment=2)),
         Paragraph(
-            f"{qual} ({spec})<br/>Reg. No: {reg_no}<br/>Email: {doctor.get('email', '')}",
+            f"{qual} ({spec})<br/>Reg. No: {reg_no}<br/>Email: {doctor_email}",
             ParagraphStyle("DocMeta", parent=sub_style, alignment=2),
         ),
     ]
@@ -140,16 +149,16 @@ def generate_prescription_pdf(doctor: dict, patient: dict, prescription: dict, v
 
     patient_rows = [
         [
-            Paragraph(f"<b>Patient ID:</b> {patient.get('patient_id', '—')}", body_style),
-            Paragraph(f"<b>Patient Name:</b> {patient.get('full_name', '—')}", body_style),
+            Paragraph(f"<b>Patient ID:</b> {_esc(patient.get('patient_id'), '—')}", body_style),
+            Paragraph(f"<b>Patient Name:</b> {_esc(patient.get('full_name'), '—')}", body_style),
         ],
         [
-            Paragraph(f"<b>Age / Gender:</b> {age_gender}", body_style),
-            Paragraph(f"<b>Mobile:</b> {patient.get('mobile_number', '—')}", body_style),
+            Paragraph(f"<b>Age / Gender:</b> {_esc(age_gender)}", body_style),
+            Paragraph(f"<b>Mobile:</b> {_esc(patient.get('mobile_number'), '—')}", body_style),
         ],
         [
-            Paragraph(f"<b>Consultation Date:</b> {visit_date}", body_style),
-            Paragraph(f"<b>Prescription Date:</b> {rx_date}", body_style),
+            Paragraph(f"<b>Consultation Date:</b> {_esc(visit_date)}", body_style),
+            Paragraph(f"<b>Prescription Date:</b> {_esc(rx_date)}", body_style),
         ],
     ]
     patient_table = Table(patient_rows, colWidths=[87 * mm, 87 * mm])
@@ -174,7 +183,7 @@ def generate_prescription_pdf(doctor: dict, patient: dict, prescription: dict, v
     )
     if complaints:
         story.append(Paragraph("Clinical Complaints", section_head))
-        story.append(Paragraph(complaints, body_style))
+        story.append(Paragraph(_esc(complaints), body_style))
         story.append(Spacer(1, 2 * mm))
 
     # Rx Header
@@ -193,16 +202,16 @@ def generate_prescription_pdf(doctor: dict, patient: dict, prescription: dict, v
     ]
 
     for idx, med in enumerate(prescription.get("medicines", []), start=1):
-        med_name = f"<b>{med.get('medicine_name', '')}</b><br/><font size='8' color='#475569'>{med.get('medicine_type', '')}</font>"
+        med_name = f"<b>{_esc(med.get('medicine_name', ''))}</b><br/><font size='8' color='#475569'>{_esc(med.get('medicine_type', ''))}</font>"
         med_rows.append(
             [
                 Paragraph(str(idx), body_style),
                 Paragraph(med_name, body_style),
-                Paragraph(med.get("potency") or "—", body_style),
-                Paragraph(med.get("dosage") or "—", body_style),
-                Paragraph(med.get("frequency") or "—", body_style),
-                Paragraph(med.get("duration") or "—", body_style),
-                Paragraph(med.get("administration_instructions") or "—", body_style),
+                Paragraph(_esc(med.get("potency"), "—"), body_style),
+                Paragraph(_esc(med.get("dosage"), "—"), body_style),
+                Paragraph(_esc(med.get("frequency"), "—"), body_style),
+                Paragraph(_esc(med.get("duration"), "—"), body_style),
+                Paragraph(_esc(med.get("administration_instructions"), "—"), body_style),
             ]
         )
 
@@ -230,10 +239,10 @@ def generate_prescription_pdf(doctor: dict, patient: dict, prescription: dict, v
     # Doctor Notes & Follow-up
     if prescription.get("doctor_notes"):
         story.append(Paragraph("Doctor Notes &amp; Advice", section_head))
-        story.append(Paragraph(prescription.get("doctor_notes"), body_style))
+        story.append(Paragraph(_esc(prescription.get("doctor_notes")), body_style))
         story.append(Spacer(1, 3 * mm))
 
-    follow_up = _fmt_date(prescription.get("follow_up_date"))
+    follow_up = _esc(_fmt_date(prescription.get("follow_up_date")))
     story.append(
         Paragraph(f"<b>Next Follow-up Date:</b> {follow_up}", body_style)
     )

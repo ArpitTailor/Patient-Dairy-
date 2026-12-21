@@ -13,6 +13,8 @@ def build_doctor_doc(data: dict) -> dict:
     password = data.get("password", "")
     if not password or len(str(password)) < 8:
         raise ValueError("Password must be at least 8 characters long.")
+    if len(str(password)) > 128:
+        raise ValueError("Password cannot exceed 128 characters.")
 
     phone = validate_phone(data.get("phone", ""), required=False)
     now = datetime.now(timezone.utc)
@@ -31,6 +33,8 @@ def build_doctor_doc(data: dict) -> dict:
         "consultation_fee": clean_str(data.get("consultation_fee", ""), 40),
         "clinic_timings": clean_str(data.get("clinic_timings", "Mon–Sat, 9:30 AM – 7:00 PM"), 160),
         "is_active": True,
+        "token_version": 0,
+        "medicines_seeded": False,
         "created_at": now,
         "updated_at": now,
     }
@@ -44,9 +48,10 @@ def verify_doctor_password(doctor_doc: dict, password: str) -> bool:
 
 
 def public_doctor(doctor_doc: dict) -> dict:
-    """Serialize doctor document without exposing password_hash."""
+    """Serialize doctor document without exposing sensitive internal fields."""
     serialized = serialize_doc(doctor_doc)
     if serialized:
         serialized.pop("password_hash", None)
+        serialized.pop("token_version", None)
     return serialized
 

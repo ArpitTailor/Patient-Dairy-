@@ -1,4 +1,5 @@
 import re
+from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from pymongo import DESCENDING
@@ -7,7 +8,14 @@ from pymongo.errors import DuplicateKeyError
 from app.config import get_db
 from app.models import build_patient_doc, build_patient_update
 from app.services import get_full_patient_profile
-from app.utils import clean_str, parse_object_id, serialize_doc, log_audit
+from app.utils import (
+    clean_str,
+    parse_object_id,
+    serialize_doc,
+    log_audit,
+    parse_pagination,
+    build_pagination_meta,
+)
 
 patient_bp = Blueprint("patients", __name__, url_prefix="/api/patients")
 
@@ -21,7 +29,12 @@ def list_patients():
     q = clean_str(request.args.get("q", ""), 120)
     filter_type = clean_str(request.args.get("filter", ""), 30).lower()
 
-    query = {"doctor_id": doctor_id}
+    try:
+        page, limit, skip = parse_pagination(request.args, default_limit=100, max_limit=500)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    query = {"doctor_id": doctor_id, "is_deleted": {"$ne": True}}
     if q:
         escaped = re.escape(q)
         regex = {"$regex": escaped, "$options": "i"}
@@ -37,11 +50,21 @@ def list_patients():
     elif filter_type == "new":
         query["visit_count"] = {"$lte": 1}
 
+    total = db.patients.count_documents(query)
     patients = [
         serialize_doc(doc)
-        for doc in db.patients.find(query).sort("updated_at", DESCENDING)
+        for doc in db.patients.find(query)
+        .sort("updated_at", DESCENDING)
+        .skip(skip)
+        .limit(limit)
     ]
-    return jsonify({"patients": patients, "total": len(patients)}), 200
+    return jsonify(
+        {
+            "patients": patients,
+            "total": total,
+            "pagination": build_pagination_meta(total, page, limit),
+        }
+    ), 200
 
 
 @patient_bp.post("")
@@ -90,7 +113,11 @@ def get_patient(patient_ref):
         profile = get_full_patient_profile(db, doctor_id, patient_obj_id)
     except ValueError:
         doc = db.patients.find_one(
-            {"doctor_id": doctor_id, "patient_id": clean_str(patient_ref, 30).upper()}
+            {
+                "doctor_id": doctor_id,
+                "patient_id": clean_str(patient_ref, 30).upper(),
+                "is_deleted": {"$ne": True},
+            }
         )
         profile = get_full_patient_profile(db, doctor_id, doc["_id"]) if doc else None
 
@@ -110,7 +137,9 @@ def update_patient(patient_ref):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    existing = db.patients.find_one({"_id": patient_obj_id, "doctor_id": doctor_id})
+    existing = db.patients.find_one(
+        {"_id": patient_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not existing:
         return jsonify({"error": "Patient not found or unauthorized."}), 404
 
@@ -118,10 +147,12 @@ def update_patient(patient_ref):
     try:
         updates = build_patient_update(data)
         db.patients.update_one(
-            {"_id": patient_obj_id, "doctor_id": doctor_id},
+            {"_id": patient_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}},
             {"$set": updates},
         )
-        updated = db.patients.find_one({"_id": patient_obj_id, "doctor_id": doctor_id})
+        updated = db.patients.find_one(
+            {"_id": patient_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+        )
 
         log_audit(
             db,
@@ -155,21 +186,29 @@ def delete_patient(patient_ref):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    existing = db.patients.find_one({"_id": patient_obj_id, "doctor_id": doctor_id})
+    existing = db.patients.find_one(
+        {"_id": patient_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not existing:
         return jsonify({"error": "Patient not found or unauthorized."}), 404
 
-    # Remove related clinical records scoped to this doctor and patient
-    db.case_takings.delete_many({"doctor_id": doctor_id, "patient_id": patient_obj_id})
-    db.visits.delete_many({"doctor_id": doctor_id, "patient_id": patient_obj_id})
-    db.prescriptions.delete_many({"doctor_id": doctor_id, "patient_id": patient_obj_id})
-    db.appointments.delete_many({"doctor_id": doctor_id, "patient_id": patient_obj_id})
-    db.patients.delete_one({"_id": patient_obj_id, "doctor_id": doctor_id})
+    # Soft-delete patient and related clinical records to preserve medical audit retention
+    now = datetime.now(timezone.utc)
+    soft_del = {"$set": {"is_deleted": True, "deleted_at": now, "updated_at": now}}
+    scope = {"doctor_id": doctor_id, "patient_id": patient_obj_id}
+    db.case_takings.update_many(scope, soft_del)
+    db.visits.update_many(scope, soft_del)
+    db.prescriptions.update_many(scope, soft_del)
+    db.appointments.update_many(scope, soft_del)
+    db.patients.update_one(
+        {"_id": patient_obj_id, "doctor_id": doctor_id},
+        soft_del,
+    )
 
     log_audit(
         db,
         doctor_id,
-        "PATIENT_DELETED",
+        "PATIENT_ARCHIVED",
         "patient",
         patient_obj_id,
         {
@@ -178,5 +217,5 @@ def delete_patient(patient_ref):
         },
         severity="warning",
     )
-    return jsonify({"message": "Patient and associated records deleted successfully."}), 200
+    return jsonify({"message": "Patient and associated records archived successfully."}), 200
 

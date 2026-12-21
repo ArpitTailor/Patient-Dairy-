@@ -1,11 +1,21 @@
+import re
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from pymongo import ASCENDING, DESCENDING
+from pymongo import ASCENDING
 
 from app.config import get_db
 from app.models import build_appointment_doc, ALLOWED_APPOINTMENT_STATUSES
-from app.utils import clean_str, parse_object_id, parse_iso_date, serialize_doc, log_audit
+from app.utils import (
+    clean_str,
+    parse_object_id,
+    parse_iso_date,
+    serialize_doc,
+    log_audit,
+    clinic_today_str,
+    parse_pagination,
+    build_pagination_meta,
+)
 
 appointment_bp = Blueprint("appointments", __name__, url_prefix="/api/appointments")
 
@@ -15,13 +25,18 @@ appointment_bp = Blueprint("appointments", __name__, url_prefix="/api/appointmen
 def list_appointments():
     db = get_db()
     doctor_id = parse_object_id(get_jwt_identity(), "doctor_id")
-    today_str = datetime.now(timezone.utc).date().isoformat()
+    today_str = clinic_today_str()
+
+    try:
+        page, limit, skip = parse_pagination(request.args, default_limit=200, max_limit=500)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     status = clean_str(request.args.get("status", ""), 30).lower()
     date_filter = clean_str(request.args.get("date", ""), 30)
     month_filter = clean_str(request.args.get("month", ""), 10)  # YYYY-MM
 
-    query = {"doctor_id": doctor_id}
+    query = {"doctor_id": doctor_id, "is_deleted": {"$ne": True}}
     if status and status in ALLOWED_APPOINTMENT_STATUSES:
         query["status"] = status
 
@@ -34,7 +49,9 @@ def list_appointments():
     elif date_filter:
         query["appointment_date"] = date_filter
     elif month_filter:
-        query["appointment_date"] = {"$regex": f"^{month_filter}"}
+        if not re.match(r"^\d{4}-\d{2}$", month_filter):
+            return jsonify({"error": "Invalid month format. Expected YYYY-MM."}), 400
+        query["appointment_date"] = {"$regex": f"^{re.escape(month_filter)}"}
 
     if request.args.get("patient_id"):
         try:
@@ -42,17 +59,23 @@ def list_appointments():
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
+    total = db.appointments.count_documents(query)
     appointments = [
         serialize_doc(doc)
-        for doc in db.appointments.find(query).sort(
-            [("appointment_date", ASCENDING), ("appointment_time", ASCENDING)]
-        )
+        for doc in db.appointments.find(query)
+        .sort([("appointment_date", ASCENDING), ("appointment_time", ASCENDING)])
+        .skip(skip)
+        .limit(limit)
     ]
 
-    # Follow-up reminders from prescriptions with follow_up_date >= today
+    # Follow-up reminders from prescriptions with follow_up_date >= today (IST)
     rx_reminders = []
     rx_cursor = db.prescriptions.find(
-        {"doctor_id": doctor_id, "follow_up_date": {"$gte": today_str}}
+        {
+            "doctor_id": doctor_id,
+            "is_deleted": {"$ne": True},
+            "follow_up_date": {"$gte": today_str},
+        }
     ).sort("follow_up_date", ASCENDING).limit(25)
 
     rx_list = list(rx_cursor)
@@ -60,7 +83,9 @@ def list_appointments():
         p_ids = list({r["patient_id"] for r in rx_list})
         p_map = {
             p["_id"]: p
-            for p in db.patients.find({"_id": {"$in": p_ids}, "doctor_id": doctor_id})
+            for p in db.patients.find(
+                {"_id": {"$in": p_ids}, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+            )
         }
         for r in rx_list:
             p = p_map.get(r["patient_id"])
@@ -82,6 +107,7 @@ def list_appointments():
         {
             "appointments": appointments,
             "follow_up_reminders": rx_reminders,
+            "pagination": build_pagination_meta(total, page, limit),
         }
     ), 200
 
@@ -95,7 +121,9 @@ def create_appointment():
 
     try:
         patient_id = parse_object_id(data.get("patient_id"), "patient_id")
-        patient = db.patients.find_one({"_id": patient_id, "doctor_id": doctor_id})
+        patient = db.patients.find_one(
+            {"_id": patient_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+        )
         if not patient:
             return jsonify({"error": "Patient not found or unauthorized."}), 404
 
@@ -135,7 +163,9 @@ def update_appointment(appt_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    existing = db.appointments.find_one({"_id": appt_obj_id, "doctor_id": doctor_id})
+    existing = db.appointments.find_one(
+        {"_id": appt_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not existing:
         return jsonify({"error": "Appointment not found or unauthorized."}), 404
 
@@ -199,9 +229,13 @@ def delete_appointment(appt_id):
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    res = db.appointments.delete_one({"_id": appt_obj_id, "doctor_id": doctor_id})
-    if res.deleted_count == 0:
+    now = datetime.now(timezone.utc)
+    res = db.appointments.update_one(
+        {"_id": appt_obj_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}},
+        {"$set": {"is_deleted": True, "deleted_at": now, "updated_at": now}},
+    )
+    if res.matched_count == 0:
         return jsonify({"error": "Appointment not found or unauthorized."}), 404
-    log_audit(db, doctor_id, "APPOINTMENT_DELETED", "appointment", appt_obj_id, severity="warning")
+    log_audit(db, doctor_id, "APPOINTMENT_ARCHIVED", "appointment", appt_obj_id, severity="warning")
     return jsonify({"message": "Appointment deleted."}), 200
 

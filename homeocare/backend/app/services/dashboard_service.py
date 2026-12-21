@@ -1,32 +1,136 @@
-from datetime import datetime, timedelta, timezone
 from pymongo import DESCENDING
-from app.utils.validators import serialize_doc
+from app.utils import (
+    serialize_doc,
+    clinic_now,
+    clinic_today_str,
+    clinic_today_utc_bounds,
+    clinic_month_utc_bounds,
+)
 
 
 def get_dashboard_metrics(db, doctor_id):
-    """Compute real-time clinic dashboard KPIs, monthly stats, and recent activities."""
-    now = datetime.now(timezone.utc)
-    today_str = now.date().isoformat()
-    today_start = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
-    today_end = today_start + timedelta(days=1)
-    month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+    """Compute real-time clinic dashboard KPIs (IST-aware) via efficient MongoDB aggregations."""
+    local_now = clinic_now()
+    today_str = clinic_today_str()
+    today_start, today_end = clinic_today_utc_bounds()
+    month_start, _ = clinic_month_utc_bounds(local_now.year, local_now.month)
 
-    total_patients = db.patients.count_documents({"doctor_id": doctor_id})
-    new_patients = db.patients.count_documents(
-        {"doctor_id": doctor_id, "registration_date": {"$gte": month_start}}
+    # Build 6-month window metadata in IST
+    month_buckets = []
+    for offset in range(5, -1, -1):
+        year = local_now.year
+        month = local_now.month - offset
+        while month <= 0:
+            month += 12
+            year -= 1
+        start_utc, _ = clinic_month_utc_bounds(year, month)
+        key = f"{year:04d}-{month:02d}"
+        month_buckets.append(
+            {
+                "key": key,
+                "month": start_utc.astimezone(local_now.tzinfo).strftime("%b %Y"),
+                "short_month": start_utc.astimezone(local_now.tzinfo).strftime("%b"),
+            }
+        )
+    first_year, first_month = map(int, month_buckets[0]["key"].split("-"))
+    window_start_utc, _ = clinic_month_utc_bounds(first_year, first_month)
+
+    active_patient_match = {"doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    active_visit_match = {"doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    active_appt_match = {"doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+
+    # Summary KPIs using $facet (1 query per collection instead of many round-trips)
+    patient_agg = list(
+        db.patients.aggregate(
+            [
+                {"$match": active_patient_match},
+                {
+                    "$facet": {
+                        "total": [{"$count": "count"}],
+                        "new_this_month": [
+                            {"$match": {"registration_date": {"$gte": month_start}}},
+                            {"$count": "count"},
+                        ],
+                        "returning": [
+                            {"$match": {"visit_count": {"$gt": 1}}},
+                            {"$count": "count"},
+                        ],
+                        "monthly_registrations": [
+                            {"$match": {"registration_date": {"$gte": window_start_utc}}},
+                            {
+                                "$group": {
+                                    "_id": {
+                                        "$dateToString": {
+                                            "format": "%Y-%m",
+                                            "date": "$registration_date",
+                                            "timezone": "+05:30",
+                                        }
+                                    },
+                                    "count": {"$sum": 1},
+                                }
+                            },
+                        ],
+                    }
+                },
+            ]
+        )
     )
-    returning_patients = db.patients.count_documents(
-        {"doctor_id": doctor_id, "visit_count": {"$gt": 1}}
+    p_facet = patient_agg[0] if patient_agg else {}
+    total_patients = p_facet.get("total", [{}])[0].get("count", 0) if p_facet.get("total") else 0
+    new_patients = (
+        p_facet.get("new_this_month", [{}])[0].get("count", 0)
+        if p_facet.get("new_this_month")
+        else 0
     )
-    todays_consultations = db.visits.count_documents(
-        {
-            "doctor_id": doctor_id,
-            "visit_date": {"$gte": today_start, "$lt": today_end},
-        }
+    returning_patients = (
+        p_facet.get("returning", [{}])[0].get("count", 0)
+        if p_facet.get("returning")
+        else 0
     )
+    reg_by_month = {item["_id"]: item["count"] for item in p_facet.get("monthly_registrations", [])}
+
+    visit_agg = list(
+        db.visits.aggregate(
+            [
+                {"$match": active_visit_match},
+                {
+                    "$facet": {
+                        "today": [
+                            {"$match": {"visit_date": {"$gte": today_start, "$lt": today_end}}},
+                            {"$count": "count"},
+                        ],
+                        "monthly_visits": [
+                            {"$match": {"visit_date": {"$gte": window_start_utc}}},
+                            {
+                                "$group": {
+                                    "_id": {
+                                        "$dateToString": {
+                                            "format": "%Y-%m",
+                                            "date": "$visit_date",
+                                            "timezone": "+05:30",
+                                        }
+                                    },
+                                    "consultations": {"$sum": 1},
+                                    "returning_visits": {
+                                        "$sum": {"$cond": [{"$gt": ["$visit_number", 1]}, 1, 0]}
+                                    },
+                                }
+                            },
+                        ],
+                    }
+                },
+            ]
+        )
+    )
+    v_facet = visit_agg[0] if visit_agg else {}
+    todays_consultations = (
+        v_facet.get("today", [{}])[0].get("count", 0) if v_facet.get("today") else 0
+    )
+    visits_by_month = {item["_id"]: item for item in v_facet.get("monthly_visits", [])}
+
     upcoming_appointments = db.appointments.count_documents(
         {
-            "doctor_id": doctor_id,
+            **active_appt_match,
             "status": "scheduled",
             "appointment_date": {"$gte": today_str},
         }
@@ -35,50 +139,25 @@ def get_dashboard_metrics(db, doctor_id):
         serialize_doc(doc)
         for doc in db.appointments.find(
             {
-                "doctor_id": doctor_id,
+                **active_appt_match,
                 "appointment_date": today_str,
             }
         ).sort("appointment_time", 1)
     ]
 
-    # Monthly statistics over last 6 months (including current month)
     monthly_statistics = []
-    for offset in range(5, -1, -1):
-        year = now.year
-        month = now.month - offset
-        while month <= 0:
-            month += 12
-            year -= 1
-        start = datetime(year, month, 1, tzinfo=timezone.utc)
-        if month == 12:
-            end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
-        else:
-            end = datetime(year, month + 1, 1, tzinfo=timezone.utc)
-
-        reg_count = db.patients.count_documents(
-            {"doctor_id": doctor_id, "registration_date": {"$gte": start, "$lt": end}}
-        )
-        consult_count = db.visits.count_documents(
-            {"doctor_id": doctor_id, "visit_date": {"$gte": start, "$lt": end}}
-        )
-        returning_visits = db.visits.count_documents(
-            {
-                "doctor_id": doctor_id,
-                "visit_date": {"$gte": start, "$lt": end},
-                "visit_number": {"$gt": 1},
-            }
-        )
+    for bucket in month_buckets:
+        v_item = visits_by_month.get(bucket["key"], {})
         monthly_statistics.append(
             {
-                "month": start.strftime("%b %Y"),
-                "short_month": start.strftime("%b"),
-                "new_patients": reg_count,
-                "consultations": consult_count,
-                "returning_visits": returning_visits,
+                "month": bucket["month"],
+                "short_month": bucket["short_month"],
+                "new_patients": reg_by_month.get(bucket["key"], 0),
+                "consultations": v_item.get("consultations", 0),
+                "returning_visits": v_item.get("returning_visits", 0),
             }
         )
 
-    # Recent activities from audit logs
     recent_activities = [
         serialize_doc(doc)
         for doc in db.audit_logs.find({"doctor_id": doctor_id})
@@ -97,5 +176,5 @@ def get_dashboard_metrics(db, doctor_id):
         "monthly_statistics": monthly_statistics,
         "todays_appointments": todays_appointments_list,
         "recent_activities": recent_activities,
+        "timezone": "Asia/Kolkata",
     }
-

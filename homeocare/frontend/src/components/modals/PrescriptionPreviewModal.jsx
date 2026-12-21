@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import { Download, Printer } from "lucide-react";
-import AnimatedModal from "./AnimatedModal";
-import LoadingSpinner from "./LoadingSpinner";
-import { prescriptionAPI } from "../services/api";
-import { formatDisplayDate } from "../utils/formatters";
+import AnimatedModal from "@/components/ui/AnimatedModal";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import { prescriptionAPI, extractErrorMessage } from "@/services";
+import { useToast } from "@/context/ToastContext";
+import { formatDisplayDate } from "@/utils/formatters";
 
 export default function PrescriptionPreviewModal({
   isOpen,
   onClose,
   prescriptionId,
 }) {
+  const toast = useToast();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -38,6 +40,8 @@ export default function PrescriptionPreviewModal({
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(extractErrorMessage(err, "Failed to download prescription PDF."));
     } finally {
       setDownloading(false);
     }

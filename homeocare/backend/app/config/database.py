@@ -66,9 +66,16 @@ def ensure_indexes(db):
         db.patients.create_index([("mobile_number", ASCENDING)], name="idx_patient_phone")
         db.patients.create_index([("doctor_id", ASCENDING)], name="idx_patient_doctor_id")
         db.patients.create_index(
+            [("doctor_id", ASCENDING), ("is_deleted", ASCENDING), ("updated_at", DESCENDING)],
+            name="idx_doctor_patient_active_updated",
+        )
+        db.patients.create_index(
             [("doctor_id", ASCENDING), ("full_name", ASCENDING)],
             name="idx_doctor_patient_name",
         )
+
+        # Atomic sequence counters collection
+        db.counters.create_index([("doctor_id", ASCENDING)], name="idx_counter_doctor_id")
 
         # Case-taking records collection
         db.case_takings.create_index([("doctor_id", ASCENDING)], name="idx_casetaking_doctor_id")

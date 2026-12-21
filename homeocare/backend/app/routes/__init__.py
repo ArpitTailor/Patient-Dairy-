@@ -1,3 +1,4 @@
+from .health_routes import health_bp
 from .auth_routes import auth_bp
 from .dashboard_routes import dashboard_bp
 from .patient_routes import patient_bp
@@ -7,6 +8,7 @@ from .prescription_routes import prescription_bp, medicine_bp
 from .appointment_routes import appointment_bp
 
 ALL_BLUEPRINTS = [
+    health_bp,
     auth_bp,
     dashboard_bp,
     patient_bp,
@@ -16,4 +18,3 @@ ALL_BLUEPRINTS = [
     medicine_bp,
     appointment_bp,
 ]
-

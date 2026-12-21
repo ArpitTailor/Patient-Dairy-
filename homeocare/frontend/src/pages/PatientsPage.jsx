@@ -11,16 +11,18 @@ import {
   Phone,
   Calendar,
 } from "lucide-react";
-import AnimatedPage from "../components/AnimatedPage";
-import LoadingSpinner from "../components/LoadingSpinner";
-import PatientFormModal from "../components/PatientFormModal";
-import VisitFormModal from "../components/VisitFormModal";
-import ConfirmDialog from "../components/ConfirmDialog";
-import { patientAPI } from "../services/api";
-import { useDebounce } from "../hooks/useDebounce";
-import { formatDisplayDate } from "../utils/formatters";
+import AnimatedPage from "@/components/ui/AnimatedPage";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import PatientFormModal from "@/components/modals/PatientFormModal";
+import VisitFormModal from "@/components/modals/VisitFormModal";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import { patientAPI, extractErrorMessage } from "@/services";
+import { useToast } from "@/context/ToastContext";
+import { useDebounce } from "@/hooks/useDebounce";
+import { formatDisplayDate } from "@/utils/formatters";
 
 export default function PatientsPage() {
+  const toast = useToast();
   const [patients, setPatients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -42,7 +44,7 @@ export default function PatientsPage() {
     patientAPI
       .list(params)
       .then((res) => setPatients(res.data.patients || []))
-      .catch(() => {})
+      .catch((err) => toast.error(extractErrorMessage(err, "Unable to load patients.")))
       .finally(() => setLoading(false));
   };
 

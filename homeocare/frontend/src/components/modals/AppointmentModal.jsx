@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import AnimatedModal from "./AnimatedModal";
-import { appointmentAPI, patientAPI, extractErrorMessage } from "../services/api";
-import { INPUT_CLS, LABEL_CLS } from "../utils/formatters";
+import AnimatedModal from "@/components/ui/AnimatedModal";
+import { appointmentAPI, patientAPI, extractErrorMessage } from "@/services";
+import { INPUT_CLS, LABEL_CLS } from "@/utils/formatters";
 
 export default function AppointmentModal({
   isOpen,
@@ -32,7 +32,7 @@ export default function AppointmentModal({
       patientAPI
         .list()
         .then((res) => setPatients(res.data.patients || []))
-        .catch(() => {});
+        .catch((err) => setError(extractErrorMessage(err, "Unable to load patient list.")));
     }
 
     if (existingAppt) {

@@ -263,9 +263,38 @@ def test_full_homeocare_backend_workflow(client):
     actions = [item["action"] for item in logs.get_json()["audit_logs"]]
     assert "VISIT_CREATED_HISTORICAL_CORRECTION" in actions
 
-    # 10. Secure Logout & Token Revocation
-    out = client.post("/api/auth/logout", headers=_auth_header(token_a))
+    # 10. Security regressions: invalid params, pagination, soft-delete, token revocation on password change
+    assert client.get("/api/appointments?month=[", headers=_auth_header(token_a)).status_code == 400
+    assert client.get("/api/dashboard/audit-logs?limit=abc", headers=_auth_header(token_a)).status_code == 400
+    assert "pagination" in client.get("/api/patients", headers=_auth_header(token_a)).get_json()
+
+    # Password change revokes previous token & returns fresh token
+    ch = client.put(
+        "/api/auth/change-password",
+        headers=_auth_header(token_a),
+        json={"current_password": "StrongPassword123!", "new_password": "NewStrongPassword789!"},
+    )
+    assert ch.status_code == 200
+    fresh_token_a = ch.get_json()["access_token"]
+    assert client.get("/api/auth/profile", headers=_auth_header(token_a)).status_code == 401
+    assert client.get("/api/auth/profile", headers=_auth_header(fresh_token_a)).status_code == 200
+
+    # Soft-delete archives patient (API returns 404, record stays in DB for retention)
+    del_res = client.delete(f"/api/patients/{patient['id']}", headers=_auth_header(fresh_token_a))
+    assert del_res.status_code == 200
+    assert client.get(f"/api/patients/{patient['id']}", headers=_auth_header(fresh_token_a)).status_code == 404
+    assert client.get("/api/dashboard/metrics", headers=_auth_header(fresh_token_a)).get_json()["summary"]["total_patients"] == 0
+
+    # Delete all medicines -> should NOT auto-reseed on next GET
+    all_meds = client.get("/api/medicines?limit=500", headers=_auth_header(token_b)).get_json()["medicines"]
+    for m in all_meds:
+        client.delete(f"/api/medicines/{m['id']}", headers=_auth_header(token_b))
+    after_del_meds = client.get("/api/medicines", headers=_auth_header(token_b)).get_json()["medicines"]
+    assert len(after_del_meds) == 0
+
+    # 11. Secure Logout & Token Revocation
+    out = client.post("/api/auth/logout", headers=_auth_header(fresh_token_a))
     assert out.status_code == 200
-    after_out = client.get("/api/auth/profile", headers=_auth_header(token_a))
+    after_out = client.get("/api/auth/profile", headers=_auth_header(fresh_token_a))
     assert after_out.status_code == 401
 

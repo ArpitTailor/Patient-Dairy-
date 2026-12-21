@@ -23,7 +23,11 @@ def dashboard_metrics():
 def audit_logs():
     db = get_db()
     doctor_id = parse_object_id(get_jwt_identity(), "doctor_id")
-    limit = min(int(request.args.get("limit", 50)), 200)
+    try:
+        limit = int(request.args.get("limit", 50))
+    except (TypeError, ValueError):
+        return jsonify({"error": "limit must be a valid integer."}), 400
+    limit = max(1, min(limit, 200))
     logs = [
         serialize_doc(doc)
         for doc in db.audit_logs.find({"doctor_id": doctor_id})

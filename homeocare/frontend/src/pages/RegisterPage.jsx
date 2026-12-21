@@ -2,9 +2,9 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { HeartPulse } from "lucide-react";
-import { authAPI, extractErrorMessage } from "../services/api";
-import { useAuth } from "../context/AuthContext";
-import { INPUT_CLS, LABEL_CLS } from "../utils/formatters";
+import { authAPI, extractErrorMessage } from "@/services";
+import { useAuth } from "@/context/AuthContext";
+import { INPUT_CLS, LABEL_CLS } from "@/utils/formatters";
 
 export default function RegisterPage() {
   const { setSession } = useAuth();
@@ -100,6 +100,8 @@ export default function RegisterPage() {
               <input
                 type="password"
                 required
+                minLength={8}
+                maxLength={128}
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
                 placeholder="Create a strong password"

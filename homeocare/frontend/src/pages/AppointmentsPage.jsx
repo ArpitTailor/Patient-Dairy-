@@ -11,12 +11,13 @@ import {
   Bell,
   Calendar as CalendarIcon,
 } from "lucide-react";
-import AnimatedPage from "../components/AnimatedPage";
-import LoadingSpinner from "../components/LoadingSpinner";
-import AppointmentModal from "../components/AppointmentModal";
-import ConfirmDialog from "../components/ConfirmDialog";
-import { appointmentAPI } from "../services/api";
-import { formatDisplayDate } from "../utils/formatters";
+import AnimatedPage from "@/components/ui/AnimatedPage";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import AppointmentModal from "@/components/modals/AppointmentModal";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import { appointmentAPI, extractErrorMessage } from "@/services";
+import { useToast } from "@/context/ToastContext";
+import { formatDisplayDate } from "@/utils/formatters";
 
 const TABS = [
   { key: "today", label: "Today's Appointments" },
@@ -28,6 +29,7 @@ const TABS = [
 ];
 
 export default function AppointmentsPage() {
+  const toast = useToast();
   const [appointments, setAppointments] = useState([]);
   const [reminders, setReminders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -53,7 +55,7 @@ export default function AppointmentsPage() {
         setAppointments(res.data.appointments || []);
         setReminders(res.data.follow_up_reminders || []);
       })
-      .catch(() => {})
+      .catch((err) => toast.error(extractErrorMessage(err, "Unable to load appointments.")))
       .finally(() => setLoading(false));
   };
 

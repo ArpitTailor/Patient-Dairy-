@@ -1,5 +1,5 @@
 import { AlertTriangle } from "lucide-react";
-import AnimatedModal from "./AnimatedModal";
+import AnimatedModal from "@/components/ui/AnimatedModal";
 
 export default function ConfirmDialog({
   isOpen,

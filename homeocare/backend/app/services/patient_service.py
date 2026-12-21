@@ -10,7 +10,7 @@ def sync_patient_visit_dates(db, doctor_id, patient_id):
     """
     visits = list(
         db.visits.find(
-            {"doctor_id": doctor_id, "patient_id": patient_id},
+            {"doctor_id": doctor_id, "patient_id": patient_id, "is_deleted": {"$ne": True}},
             {"visit_date": 1},
         ).sort("visit_date", DESCENDING)
     )
@@ -19,7 +19,7 @@ def sync_patient_visit_dates(db, doctor_id, patient_id):
     previous_visit_date = visits[1]["visit_date"] if visit_count >= 2 else None
 
     db.patients.update_one(
-        {"_id": patient_id, "doctor_id": doctor_id},
+        {"_id": patient_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}},
         {
             "$set": {
                 "visit_count": visit_count,
@@ -33,35 +33,37 @@ def sync_patient_visit_dates(db, doctor_id, patient_id):
 
 def get_full_patient_profile(db, doctor_id, patient_id):
     """Return complete patient profile including case history, visits, prescriptions, and appointments."""
-    patient = db.patients.find_one({"_id": patient_id, "doctor_id": doctor_id})
+    patient = db.patients.find_one(
+        {"_id": patient_id, "doctor_id": doctor_id, "is_deleted": {"$ne": True}}
+    )
     if not patient:
         return None
 
     case_takings = [
         serialize_doc(doc)
         for doc in db.case_takings.find(
-            {"doctor_id": doctor_id, "patient_id": patient_id}
+            {"doctor_id": doctor_id, "patient_id": patient_id, "is_deleted": {"$ne": True}}
         ).sort("created_at", DESCENDING)
     ]
 
     visits = [
         serialize_doc(doc)
         for doc in db.visits.find(
-            {"doctor_id": doctor_id, "patient_id": patient_id}
+            {"doctor_id": doctor_id, "patient_id": patient_id, "is_deleted": {"$ne": True}}
         ).sort("visit_date", ASCENDING)
     ]
 
     prescriptions = [
         serialize_doc(doc)
         for doc in db.prescriptions.find(
-            {"doctor_id": doctor_id, "patient_id": patient_id}
+            {"doctor_id": doctor_id, "patient_id": patient_id, "is_deleted": {"$ne": True}}
         ).sort("prescription_date", DESCENDING)
     ]
 
     appointments = [
         serialize_doc(doc)
         for doc in db.appointments.find(
-            {"doctor_id": doctor_id, "patient_id": patient_id}
+            {"doctor_id": doctor_id, "patient_id": patient_id, "is_deleted": {"$ne": True}}
         ).sort([("appointment_date", DESCENDING), ("appointment_time", DESCENDING)])
     ]
 

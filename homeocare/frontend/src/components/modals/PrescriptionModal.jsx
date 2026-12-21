@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2, Search, ShieldCheck } from "lucide-react";
-import AnimatedModal from "./AnimatedModal";
+import AnimatedModal from "@/components/ui/AnimatedModal";
 import {
   medicineAPI,
   patientAPI,
   prescriptionAPI,
   visitAPI,
   extractErrorMessage,
-} from "../services/api";
-import { INPUT_CLS, LABEL_CLS } from "../utils/formatters";
+} from "@/services";
+import { INPUT_CLS, LABEL_CLS } from "@/utils/formatters";
 
 const EMPTY_MED = {
   medicine_name: "",
@@ -84,13 +84,13 @@ export default function PrescriptionModal({
     medicineAPI
       .list()
       .then((res) => setCatalogue(res.data.medicines || []))
-      .catch(() => {});
+      .catch((err) => setError(extractErrorMessage(err, "Unable to load medicine catalogue.")));
 
     if (!patient) {
       patientAPI
         .list()
         .then((res) => setPatients(res.data.patients || []))
-        .catch(() => {});
+        .catch((err) => setError(extractErrorMessage(err, "Unable to load patient list.")));
     }
 
     if (existingRx) {

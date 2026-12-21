@@ -37,25 +37,30 @@ DEFAULT_HOMEOPATHIC_MEDICINES = [
 
 
 def seed_doctor_medicines(db, doctor_id):
-    """Populate starter homeopathic medicine catalogue for a newly registered doctor."""
-    if db.medicines.count_documents({"doctor_id": doctor_id}) > 0:
+    """Populate starter homeopathic medicine catalogue once per doctor."""
+    doctor = db.doctors.find_one({"_id": doctor_id}, {"medicines_seeded": 1})
+    if doctor and doctor.get("medicines_seeded"):
         return
-    now = datetime.now(timezone.utc)
-    docs = [
-        {
-            "doctor_id": doctor_id,
-            "name": item["name"],
-            "medicine_type": item["medicine_type"],
-            "default_potency": item["default_potency"],
-            "category": item["category"],
-            "notes": "",
-            "created_at": now,
-            "updated_at": now,
-        }
-        for item in DEFAULT_HOMEOPATHIC_MEDICINES
-    ]
-    if docs:
-        db.medicines.insert_many(docs)
+
+    if db.medicines.count_documents({"doctor_id": doctor_id}) == 0:
+        now = datetime.now(timezone.utc)
+        docs = [
+            {
+                "doctor_id": doctor_id,
+                "name": item["name"],
+                "medicine_type": item["medicine_type"],
+                "default_potency": item["default_potency"],
+                "category": item["category"],
+                "notes": "",
+                "created_at": now,
+                "updated_at": now,
+            }
+            for item in DEFAULT_HOMEOPATHIC_MEDICINES
+        ]
+        if docs:
+            db.medicines.insert_many(docs)
+
+    db.doctors.update_one({"_id": doctor_id}, {"$set": {"medicines_seeded": True}})
 
 
 def validate_medicine_items(items: list) -> list:
